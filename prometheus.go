@@ -83,6 +83,15 @@ func NewMeter(opts ...meter.Option) *prometheusMeter {
 	}
 }
 
+// mergeLabels returns a new slice with the meter's default labels followed by
+// the given labels. It never appends onto m.opts.Labels directly, so the
+// returned slice cannot alias the shared backing array of m.opts.Labels.
+func (m *prometheusMeter) mergeLabels(labels []string) []string {
+	all := make([]string, len(m.opts.Labels), len(m.opts.Labels)+len(labels))
+	copy(all, m.opts.Labels)
+	return append(all, labels...)
+}
+
 func (m *prometheusMeter) buildMetric(name string, labels ...string) string {
 	nl := len(m.opts.Labels) + len(labels)
 	if nl == 0 {
@@ -104,7 +113,7 @@ func (m *prometheusMeter) Counter(name string, labels ...string) meter.Counter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	nm := m.buildMetric(name)
-	labels = append(m.opts.Labels, labels...)
+	labels = m.mergeLabels(labels)
 	cd, ok := m.counter[nm]
 	h := newHash(labels)
 	if !ok {
@@ -127,7 +136,7 @@ func (m *prometheusMeter) FloatCounter(name string, labels ...string) meter.Floa
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	nm := m.buildMetric(name)
-	labels = append(m.opts.Labels, labels...)
+	labels = m.mergeLabels(labels)
 	cd, ok := m.floatCounter[nm]
 	h := newHash(labels)
 	if !ok {
@@ -150,7 +159,7 @@ func (m *prometheusMeter) Gauge(name string, fn func() float64, labels ...string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	nm := m.buildMetric(name)
-	labels = append(m.opts.Labels, labels...)
+	labels = m.mergeLabels(labels)
 	cd, ok := m.gauge[nm]
 	h := newHash(labels)
 	if !ok {
@@ -173,7 +182,7 @@ func (m *prometheusMeter) Histogram(name string, labels ...string) meter.Histogr
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	nm := m.buildMetric(name)
-	labels = append(m.opts.Labels, labels...)
+	labels = m.mergeLabels(labels)
 	cd, ok := m.histogram[nm]
 	h := newHash(labels)
 	if !ok {
@@ -196,7 +205,7 @@ func (m *prometheusMeter) Summary(name string, labels ...string) meter.Summary {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	nm := m.buildMetric(name)
-	labels = append(m.opts.Labels, labels...)
+	labels = m.mergeLabels(labels)
 	cd, ok := m.summary[nm]
 	h := newHash(labels)
 	if !ok {
@@ -219,7 +228,7 @@ func (m *prometheusMeter) SummaryExt(name string, window time.Duration, quantile
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	nm := m.buildMetric(name)
-	labels = append(m.opts.Labels, labels...)
+	labels = m.mergeLabels(labels)
 	cd, ok := m.summary[nm]
 	h := newHash(labels)
 	if !ok {
@@ -244,6 +253,68 @@ func (m *prometheusMeter) SummaryExt(name string, window time.Duration, quantile
 		m.summary[nm] = cd
 	}
 	return c
+}
+
+func (m *prometheusMeter) HistogramExt(name string, quantiles []float64, labels ...string) meter.Histogram {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	nm := m.buildMetric(name)
+	labels = m.mergeLabels(labels)
+	cd, ok := m.histogram[nm]
+	h := newHash(labels)
+	if !ok {
+		cd = &histograms{cs: make(map[uint64]*prometheusHistogram)}
+		c := &prometheusHistogram{c: prometheus.NewHistogram(prometheus.HistogramOpts{Name: nm, Buckets: quantiles}), labels: labels}
+		cd.cs[h] = c
+		m.histogram[nm] = cd
+		return c
+	}
+	c, ok := cd.cs[h]
+	if !ok {
+		c = &prometheusHistogram{c: prometheus.NewHistogram(prometheus.HistogramOpts{Name: nm, Buckets: quantiles}), labels: labels}
+		cd.cs[h] = c
+		m.histogram[nm] = cd
+	}
+	return c
+}
+
+func (m *prometheusMeter) Unregister(name string, labels ...string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	nm := m.buildMetric(name)
+	labels = m.mergeLabels(labels)
+	h := newHash(labels)
+	if cd, ok := m.counter[nm]; ok {
+		if _, ok := cd.cs[h]; ok {
+			delete(cd.cs, h)
+			return true
+		}
+	}
+	if cd, ok := m.floatCounter[nm]; ok {
+		if _, ok := cd.cs[h]; ok {
+			delete(cd.cs, h)
+			return true
+		}
+	}
+	if cd, ok := m.gauge[nm]; ok {
+		if _, ok := cd.cs[h]; ok {
+			delete(cd.cs, h)
+			return true
+		}
+	}
+	if cd, ok := m.histogram[nm]; ok {
+		if _, ok := cd.cs[h]; ok {
+			delete(cd.cs, h)
+			return true
+		}
+	}
+	if cd, ok := m.summary[nm]; ok {
+		if _, ok := cd.cs[h]; ok {
+			delete(cd.cs, h)
+			return true
+		}
+	}
+	return false
 }
 
 func (m *prometheusMeter) Init(opts ...meter.Option) error {
@@ -462,12 +533,28 @@ type prometheusGauge struct {
 	labels []string
 }
 
+func (c prometheusGauge) Add(n float64) {
+	c.c.Add(n)
+}
+
+func (c prometheusGauge) Dec() {
+	c.c.Dec()
+}
+
+func (c prometheusGauge) Inc() {
+	c.c.Inc()
+}
+
 func (c prometheusGauge) Get() float64 {
 	m := &dto.Metric{}
 	if err := c.c.Write(m); err != nil {
 		return 0
 	}
 	return float64(m.GetGauge().GetValue())
+}
+
+func (c prometheusGauge) Set(n float64) {
+	c.c.Set(n)
 }
 
 type prometheusHistogram struct {

@@ -22,7 +22,7 @@ func TestStd(t *testing.T) {
 
 func TestBuildName(t *testing.T) {
 	m := NewMeter()
-	check := `micro_foo{aaa="b",bar="baz",ccc="d"}`
+	check := `micro_foo{bar="baz",aaa="b",ccc="d"}`
 	name := m.buildMetric("micro_foo", "bar", "baz", "aaa", "b", "ccc", "d")
 	if name != check {
 		t.Fatalf("metric name error: %s != %s", name, check)
@@ -48,6 +48,21 @@ func TestMultiple(t *testing.T) {
 	if !bytes.Contains(buf.Bytes(), []byte(`micro_server{endpoint="ep1",path="/path1"} 2`)) {
 		// t.Fatal("XXXX")
 		t.Fatalf("invalid metrics output: %s", buf.Bytes())
+	}
+}
+
+func TestLabelsNoAliasing(t *testing.T) {
+	m := NewMeter()
+	// Give the default labels spare capacity (len < cap) so a buggy append
+	// would write into the shared backing array and corrupt previously
+	// stored labels.
+	m.opts.Labels = []string{"a", "b", "", ""}[:2]
+
+	c1 := m.Counter("x", "k1", "v1").(*prometheusCounter)
+	_ = m.Counter("x", "k2", "v2")
+
+	if got := c1.labels; len(got) != 4 || got[2] != "k1" || got[3] != "v1" {
+		t.Fatalf("stored labels were corrupted by a later call: %v", got)
 	}
 }
 
