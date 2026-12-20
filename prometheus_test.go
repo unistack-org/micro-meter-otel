@@ -51,6 +51,21 @@ func TestMultiple(t *testing.T) {
 	}
 }
 
+func TestLabelsNoAliasing(t *testing.T) {
+	m := NewMeter()
+	// Give the default labels spare capacity (len < cap) so a buggy append
+	// would write into the shared backing array and corrupt previously
+	// stored labels.
+	m.opts.Labels = []string{"a", "b", "", ""}[:2]
+
+	c1 := m.Counter("x", "k1", "v1").(*prometheusCounter)
+	_ = m.Counter("x", "k2", "v2")
+
+	if got := c1.labels; len(got) != 4 || got[2] != "k1" || got[3] != "v1" {
+		t.Fatalf("stored labels were corrupted by a later call: %v", got)
+	}
+}
+
 func TestCounterSet(t *testing.T) {
 	m := NewMeter()
 
