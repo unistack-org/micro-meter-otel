@@ -22,7 +22,7 @@ func TestStd(t *testing.T) {
 
 func TestBuildName(t *testing.T) {
 	m := NewMeter()
-	check := `micro_foo{aaa="b",bar="baz",ccc="d"}`
+	check := `micro_foo{bar="baz",aaa="b",ccc="d"}`
 	name := m.buildMetric("micro_foo", "bar", "baz", "aaa", "b", "ccc", "d")
 	if name != check {
 		t.Fatalf("metric name error: %s != %s", name, check)
